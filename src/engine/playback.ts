@@ -6,6 +6,7 @@ import {
   computeCalligraphicVelocity, computeGlideTransition, evaluateHermiteBridge, stepPoisedPenTilt,
   type HermiteBridgeParams,
 } from './penKinematics';
+import type { PenPose3D } from './pen3d';
 import type { Stationery } from '../notes/document';
 import type { WrittenCharacter } from './types';
 
@@ -135,8 +136,19 @@ export class WritingPlayback {
   }
 }
 
-export function penPose(playback: WritingPlayback, stationery: Stationery) {
+/** Where the nib is on the paper and how the pen is held above it. */
+export function penPose(playback: WritingPlayback, stationery: Stationery): { x: number; y: number; pose: PenPose3D } {
   const { point, lift, tilt } = playback;
-  const restAngle = getPenModel(stationery.penModel).restAngleDeg;
-  return { x: point.x + lift * 2.6, y: point.y - lift * 5.6, angle: restAngle + tilt + lift * 1.25, restAngle };
+  const pen = getPenModel(stationery.penModel);
+  return {
+    x: point.x,
+    y: point.y,
+    // The wrist sways the barrel a little with each stroke and raises it between them.
+    pose: {
+      azimuth: pen.restAzimuthDeg + tilt * 1.8,
+      elevation: pen.restElevationDeg + lift * 9 - tilt * 0.6,
+      lift: lift * 26,
+      scale: 1,
+    },
+  };
 }

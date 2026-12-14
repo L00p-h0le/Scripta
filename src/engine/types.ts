@@ -104,7 +104,9 @@ export type PenModelId =
   | 'quill'
   | 'architect'
   | 'fountain'
-  | 'brass';
+  | 'brass'
+  | 'glass'
+  | 'retro';
 
 export type NibGeometry = 'chisel' | 'flex' | 'needle' | 'standard';
 
@@ -114,8 +116,10 @@ export interface PenModelOption {
   finish: string;
   nibSpecLabel: string;
   nibGeometry: NibGeometry;
-  /** Resting barrel angle in degrees (negative = angled up-right from nib tip) */
-  restAngleDeg: number;
+  /** Plan-view direction of the barrel from the nib, in degrees clockwise from screen-right (38 = lower-right). */
+  restAzimuthDeg: number;
+  /** How far the barrel is raised off the paper, in degrees. */
+  restElevationDeg: number;
   /** Chisel angle in radians for broad-edge calligraphy nibs */
   chiselAngleRad?: number;
   /** Minimum-to-maximum width ratio for broad-edge chisel nibs */
@@ -133,11 +137,12 @@ export interface PenModelOption {
 export const PEN_MODELS: PenModelOption[] = [
   {
     id: 'gothic',
-    name: 'Imperial Gothic',
-    finish: 'Sterling filigree, garnet finial & 1.8mm chisel nib',
+    name: 'Cathedral',
+    finish: 'Blackened steel, silver lancet filigree & garnet cabochon',
     nibSpecLabel: '1.8mm Broad Chisel',
     nibGeometry: 'chisel',
-    restAngleDeg: -45,
+    restAzimuthDeg: 40,
+    restElevationDeg: 45,
     chiselAngleRad: (38 * Math.PI) / 180,
     chiselContrast: 0.64,
     pressureFactor: 1.35,
@@ -149,11 +154,12 @@ export const PEN_MODELS: PenModelOption[] = [
   },
   {
     id: 'meister',
-    name: 'Sovereign Thick Fountain',
-    finish: 'Oversized precious resin & 18k two-tone gold nib',
+    name: 'Sovereign',
+    finish: 'Black lacquer cigar, triple gold bands & two-tone nib',
     nibSpecLabel: 'Oversized 18k Gold',
     nibGeometry: 'flex',
-    restAngleDeg: -48,
+    restAzimuthDeg: 38,
+    restElevationDeg: 46,
     pressureFactor: 1.4,
     widthFactor: 1.22,
     paceFactor: 0.94,
@@ -163,11 +169,12 @@ export const PEN_MODELS: PenModelOption[] = [
   },
   {
     id: 'quill',
-    name: 'Heritage Feather Quill',
-    finish: 'Hand-cut goose plume, gold-wire wrap & split nib',
+    name: 'Scriptorium Quill',
+    finish: 'Swan feather, gilt ferrule & hand-cut nib',
     nibSpecLabel: 'Flexible Cut Plume',
     nibGeometry: 'flex',
-    restAngleDeg: -50,
+    restAzimuthDeg: 34,
+    restElevationDeg: 52,
     pressureFactor: 1.55,
     widthFactor: 1.04,
     paceFactor: 0.9,
@@ -177,11 +184,12 @@ export const PEN_MODELS: PenModelOption[] = [
   },
   {
     id: 'architect',
-    name: 'Bauhaus Architectural',
-    finish: 'Hexagonal matte brass, knurled grip & 0.35mm needle',
+    name: 'Bauhaus Drafter',
+    finish: 'Hexagonal graphite body, knurled grip & primary rings',
     nibSpecLabel: '0.35mm Technical',
     nibGeometry: 'needle',
-    restAngleDeg: -54,
+    restAzimuthDeg: 42,
+    restElevationDeg: 56,
     pressureFactor: 0.14,
     widthFactor: 0.74,
     paceFactor: 1.05,
@@ -191,11 +199,12 @@ export const PEN_MODELS: PenModelOption[] = [
   },
   {
     id: 'fountain',
-    name: 'Obsidian Studio',
-    finish: 'Anodized graphite barrel & brushed rhodium nib',
-    nibSpecLabel: 'Medium Rhodium',
+    name: 'Monolith',
+    finish: 'Seamless brushed titanium, flat ends & hooded nib',
+    nibSpecLabel: 'Hooded Rhodium',
     nibGeometry: 'standard',
-    restAngleDeg: -47,
+    restAzimuthDeg: 38,
+    restElevationDeg: 46,
     pressureFactor: 1.1,
     widthFactor: 1.0,
     paceFactor: 1.0,
@@ -205,17 +214,48 @@ export const PEN_MODELS: PenModelOption[] = [
   },
   {
     id: 'brass',
-    name: 'Atelier Ivory & Brass',
-    finish: 'Pearl urushi lacquer, satin brass & ceramic glide',
-    nibSpecLabel: 'Satin Lacquer Nib',
+    name: 'Deco Empire',
+    finish: 'Ivory lacquer, stepped brass bands & faceted finial',
+    nibSpecLabel: 'Stepped Gold Nib',
     nibGeometry: 'standard',
-    restAngleDeg: -46,
+    restAzimuthDeg: 37,
+    restElevationDeg: 46,
     pressureFactor: 0.85,
     widthFactor: 1.04,
     paceFactor: 1.02,
     soundTimbre: 'smooth',
     demoPassage:
       'Small rituals anchor the creative day.\nSmooth lacquer, warm brass, and a quiet sheet ready for ideas.',
+  },
+  {
+    id: 'glass',
+    name: 'Murano Spiral',
+    finish: 'Twisted glass dip pen tinted by the ink it carries',
+    nibSpecLabel: 'Fluted Glass Point',
+    nibGeometry: 'standard',
+    restAzimuthDeg: 36,
+    restElevationDeg: 50,
+    pressureFactor: 0.6,
+    widthFactor: 0.94,
+    paceFactor: 0.96,
+    soundTimbre: 'quill',
+    demoPassage:
+      'Colour gathers in the spiral and waits.\nA single dip carries a whole thought across the page.',
+  },
+  {
+    id: 'retro',
+    name: "Jetstream '58",
+    finish: 'Striped jade celluloid, chrome hood & arrow clip',
+    nibSpecLabel: 'Hooded Steel Medium',
+    nibGeometry: 'standard',
+    restAzimuthDeg: 39,
+    restElevationDeg: 46,
+    pressureFactor: 0.95,
+    widthFactor: 1.02,
+    paceFactor: 1.04,
+    soundTimbre: 'smooth',
+    demoPassage:
+      'Postcards, diners and long summer roads.\nA cheerful line that never skips, mile after mile.',
   },
 ];
 
@@ -367,71 +407,7 @@ export const WRITING_STYLES: WritingStyleOption[] = [
   },
 ];
 
-export type PaperStyle = 'ruled' | 'calligraphy' | 'grid' | 'parchment' | 'dot' | 'blank';
-
-export interface AtelierPreset {
-  id: string;
-  name: string;
-  subtitle: string;
-  penModel: PenModelId;
-  fontId: FontId;
-  writingStyle: WritingStyleId;
-  inkId: InkId;
-  nibWeight: NibWeight;
-  paperStyle: PaperStyle;
-  motionSpeed: number;
-}
-
-export const ATELIER_PRESETS: AtelierPreset[] = [
-  {
-    id: 'scriptorium',
-    name: 'Gothic Scriptorium',
-    subtitle: 'Broad chisel · Oxblood · Parchment',
-    penModel: 'gothic',
-    fontId: 'gothic',
-    writingStyle: 'calligraphy',
-    inkId: 'bordeaux',
-    nibWeight: 'broad',
-    paperStyle: 'parchment',
-    motionSpeed: 0.9,
-  },
-  {
-    id: 'architect-desk',
-    name: 'Architect Desk',
-    subtitle: 'Needlepoint · Obsidian · Blueprint grid',
-    penModel: 'architect',
-    fontId: 'architect',
-    writingStyle: 'neat',
-    inkId: 'obsidian',
-    nibWeight: 'fine',
-    paperStyle: 'grid',
-    motionSpeed: 1.1,
-  },
-  {
-    id: 'quill-letter',
-    name: 'Quill & Vellum',
-    subtitle: 'Feather plume · Walnut · Calligraphy guide',
-    penModel: 'quill',
-    fontId: 'copperplate',
-    writingStyle: 'calligraphy',
-    inkId: 'walnut',
-    nibWeight: 'medium',
-    paperStyle: 'calligraphy',
-    motionSpeed: 0.95,
-  },
-  {
-    id: 'sovereign',
-    name: 'Sovereign Fountain',
-    subtitle: 'Thick 18k nib · Cobalt · Cotton ruled',
-    penModel: 'meister',
-    fontId: 'classic',
-    writingStyle: 'effortless',
-    inkId: 'cobalt',
-    nibWeight: 'broad',
-    paperStyle: 'ruled',
-    motionSpeed: 1.0,
-  },
-];
+export type PaperStyle = 'ruled' | 'calligraphy' | 'grid' | 'dot' | 'blank';
 
 export interface StrokePoint {
   x: number;

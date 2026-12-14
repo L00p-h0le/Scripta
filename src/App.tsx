@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { BookOpen, ChevronDown, Download, Redo2, SlidersHorizontal, Undo2 } from 'lucide-react';
 import type { NoteEditorHandle } from './components/NoteEditor';
 import { NotepadStage, type NotepadStageHandle } from './components/NotepadStage';
 import { NotesSidebar } from './components/NotesSidebar';
-import { StudioSettingsPanel } from './components/StudioSettingsPanel';
+import { StudioPopover } from './components/StudioPopover';
 import { downloadPng, downloadReplay, downloadText, replayFormat } from './engine/downloads';
+import { getNotebookTheme } from './engine/themes';
 import { DEFAULT_TITLE, noteText } from './notes/document';
 import { useNotes } from './notes/useNotes';
 
@@ -16,16 +17,14 @@ export default function App() {
   const text = note ? noteText(note.runs) : '';
   const stage = useRef<NotepadStageHandle>(null);
   const editor = useRef<NoteEditorHandle>(null);
-  const topbar = useRef<HTMLElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
   const drawer = useRef<HTMLDialogElement>(null);
-  const studioDrawer = useRef<HTMLDialogElement>(null);
+  const studioButton = useRef<HTMLButtonElement>(null);
   const exportMenu = useRef<HTMLDetailsElement>(null);
   const recording = useRef<AbortController | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [view, setView] = useState<'paper' | 'text'>('paper');
-  const [wideDesk, setWideDesk] = useState(() => window.matchMedia(WIDE_DESK).matches);
-  const [settingsOpen, setSettingsOpen] = useState(wideDesk);
+  const [studioOpen, setStudioOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [exportStatus, setExportStatus] = useState('');
@@ -35,10 +34,7 @@ export default function App() {
     const desktop = window.matchMedia(WIDE_DESK);
     const resizeDesk = () => {
       drawer.current?.close();
-      studioDrawer.current?.close();
       setDrawerOpen(false);
-      setWideDesk(desktop.matches);
-      setSettingsOpen(desktop.matches);
     };
     desktop.addEventListener('change', resizeDesk);
     return () => {
@@ -46,15 +42,6 @@ export default function App() {
       recording.current?.abort();
     };
   }, []);
-
-  function toggleStudio() {
-    if (wideDesk) setSettingsOpen((open) => !open);
-    else if (studioDrawer.current?.open) studioDrawer.current.close();
-    else {
-      studioDrawer.current?.showModal();
-      setSettingsOpen(true);
-    }
-  }
 
   function newNote() {
     library.create();
@@ -65,19 +52,6 @@ export default function App() {
       titleInput.current?.select();
     });
   }
-
-  const studio = note && <StudioSettingsPanel {...note.stationery}
-    onInkChange={(inkId) => library.setStationery({ inkId })}
-    onPaperStyleChange={(paperStyle) => library.setStationery({ paperStyle })}
-    soundEnabled={soundEnabled} onToggleSound={() => setSoundEnabled((enabled) => !enabled)}
-    onPenModelChange={(penModel) => library.setStationery({ penModel })}
-    onFontChange={(fontId) => library.setStationery({ fontId })}
-    onWritingStyleChange={(writingStyle) => library.setStationery({ writingStyle })}
-    onMotionSpeedChange={(motionSpeed) => library.setStationery({ motionSpeed })}
-    onNibChange={(nibWeight) => library.setStationery({ nibWeight })}
-    onApplyPreset={({ penModel, fontId, writingStyle, inkId, nibWeight, paperStyle, motionSpeed }) => {
-      library.setStationery({ penModel, fontId, writingStyle, inkId, nibWeight, paperStyle, motionSpeed });
-    }} onClose={toggleStudio} />;
 
   function selectNote(id: string) {
     if (note?.id !== id) {
@@ -104,13 +78,12 @@ export default function App() {
     const width = stage.current?.paperWidth() ?? 760;
     setExportStatus('');
     if (kind === 'clip') {
-      const svg = stage.current?.penArtwork();
-      if (recording.current || !svg || !text.trim()) return;
+      if (recording.current || !text.trim()) return;
       const controller = new AbortController();
       recording.current = controller;
       setProgress(0);
       try {
-        await downloadReplay(note, width, svg, controller.signal, setProgress);
+        await downloadReplay(note, width, controller.signal, setProgress);
         setExportStatus('Replay clip downloaded.');
       } catch (error) {
         setExportStatus(controller.signal.aborted ? 'Recording canceled.' : error instanceof Error ? error.message : 'The clip could not be recorded.');
@@ -134,9 +107,13 @@ export default function App() {
     }
   }
 
+  // The desk behind the sheet takes its tone from the open note's theme.
+  const desk = note && getNotebookTheme(note.stationery.notebookTheme).desk;
+  const deskStyle = desk && { '--desk-base': desk.base, '--desk-glow': desk.glow, '--desk-shade': desk.shade } as CSSProperties;
+
   return (
-    <div className="desk-surface min-h-dvh">
-      <header ref={topbar} className="scripta-topbar">
+    <div className="desk-surface min-h-dvh" style={deskStyle || undefined}>
+      <header className="scripta-topbar">
         <div className="topbar-inner">
           <div className="flex items-center gap-2 sm:gap-3">
             <button className="desk-button xl:hidden" type="button" aria-haspopup="dialog" aria-expanded={drawerOpen}
@@ -155,12 +132,13 @@ export default function App() {
               setView('paper'); stage.current?.replay();
             }}>Replay</button>
             <button className="desk-text-button" type="button" disabled={!text} onClick={clear}>Clear</button>
-            <button className="desk-button min-h-8 text-xs" type="button" disabled={!note} aria-expanded={settingsOpen}
-              aria-haspopup={wideDesk ? undefined : 'dialog'} aria-controls="writing-studio" onClick={toggleStudio}>
-              <SlidersHorizontal size={15} aria-hidden="true" /> Studio
-            </button>
           </nav>
 
+          <div className="flex items-center gap-2">
+          <button ref={studioButton} className="desk-button" type="button" disabled={!note} aria-expanded={studioOpen}
+            aria-haspopup="dialog" popoverTarget="writing-studio">
+            <SlidersHorizontal size={15} aria-hidden="true" /> Studio
+          </button>
           <details ref={exportMenu} className="export-menu" onKeyDown={(event) => {
             if (event.key === 'Escape' && exportMenu.current?.open) {
               exportMenu.current.open = false;
@@ -183,6 +161,7 @@ export default function App() {
               {exportStatus && <p className="export-message" role="status">{exportStatus}</p>}
             </div>
           </details>
+          </div>
         </div>
       </header>
 
@@ -222,15 +201,13 @@ export default function App() {
                 <button type="button" className="desk-icon-button" aria-label="Redo" title="Redo" disabled={!library.canRedo} onClick={() => history('redo')}><Redo2 size={17} /></button>
               </div>
             </div>
-            <NotepadStage key={note.id} ref={stage} note={note} visible={view === 'paper'} soundEnabled={soundEnabled} topbarRef={topbar}
+            <NotepadStage key={note.id} ref={stage} note={note} visible={view === 'paper'} soundEnabled={soundEnabled}
               editorRef={editor} onEdit={(value, selection, previous) => library.editText(note.id, value, selection, previous)} onHistory={history} />
           </div>
-          {wideDesk ? <div id="writing-studio" className="studio-slot min-w-0" hidden={!settingsOpen}>
-            {settingsOpen && studio}
-          </div> : <dialog id="writing-studio" ref={studioDrawer} aria-label="Writing Studio drawer"
-            className="studio-drawer" onClose={() => setSettingsOpen(false)}>
-            {studio}
-          </dialog>}
+          <StudioPopover id="writing-studio" anchor={studioButton} stationery={note.stationery}
+            onChange={library.setStationery} soundEnabled={soundEnabled}
+            onToggleSound={() => setSoundEnabled((enabled) => !enabled)} onOpenChange={setStudioOpen}
+            onPlayDemo={() => { setView('paper'); stage.current?.playDemo(); }} />
         </main>
       )}
     </div>

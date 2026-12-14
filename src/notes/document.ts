@@ -1,4 +1,5 @@
 import { normalizePenModelId } from '../engine/penKinematics';
+import { DEFAULT_THEME, NOTEBOOK_THEMES, type NotebookThemeId } from '../engine/themes';
 import {
   FONT_OPTIONS, INK_OPTIONS, NIB_SPECS, WRITING_STYLES,
   type FontId, type InkId, type NibWeight, type PaperStyle, type PenModelId, type WritingStyleId,
@@ -12,6 +13,7 @@ export interface Stationery {
   writingStyle: WritingStyleId;
   motionSpeed: number;
   paperStyle: PaperStyle;
+  notebookTheme: NotebookThemeId;
 }
 
 export interface InkRun { text: string; inkId: InkId }
@@ -31,17 +33,19 @@ export interface Selection { start: number; end: number }
 export const DEFAULT_TITLE = 'Untitled note';
 export const DEFAULT_STATIONERY: Stationery = {
   inkId: 'obsidian', nibWeight: 'medium', penModel: 'meister', fontId: 'classic',
-  writingStyle: 'effortless', motionSpeed: 1, paperStyle: 'ruled',
+  writingStyle: 'effortless', motionSpeed: 1, paperStyle: 'ruled', notebookTheme: DEFAULT_THEME,
 };
 
-const PAPER_STYLES: PaperStyle[] = ['ruled', 'calligraphy', 'grid', 'parchment', 'dot', 'blank'];
+const PAPER_STYLES: PaperStyle[] = ['ruled', 'calligraphy', 'grid', 'dot', 'blank'];
 const NIB_WEIGHTS = Object.keys(NIB_SPECS) as NibWeight[];
 const getOption = <T extends string>(options: { id: T }[], value: unknown, fallback: T) =>
   options.find(({ id }) => id === value)?.id ?? fallback;
 
 export function normalizeStationery(value: unknown): Stationery {
-  const saved = (value ?? {}) as Partial<Stationery>;
+  const saved = (value ?? {}) as Partial<Record<keyof Stationery, unknown>>;
   const defaults = DEFAULT_STATIONERY;
+  // "Parchment" used to be a paper stock; it is now the Renaissance theme on unruled paper.
+  const parchment = saved.paperStyle === 'parchment';
   return {
     inkId: getOption(INK_OPTIONS, saved.inkId, defaults.inkId),
     nibWeight: NIB_WEIGHTS.find((id) => id === saved.nibWeight) ?? defaults.nibWeight,
@@ -50,7 +54,8 @@ export function normalizeStationery(value: unknown): Stationery {
     writingStyle: getOption(WRITING_STYLES, saved.writingStyle, defaults.writingStyle),
     motionSpeed: typeof saved.motionSpeed === 'number' && saved.motionSpeed >= 0.5 && saved.motionSpeed <= 2.2
       ? saved.motionSpeed : defaults.motionSpeed,
-    paperStyle: PAPER_STYLES.find((id) => id === saved.paperStyle) ?? defaults.paperStyle,
+    paperStyle: parchment ? 'blank' : PAPER_STYLES.find((id) => id === saved.paperStyle) ?? defaults.paperStyle,
+    notebookTheme: getOption(NOTEBOOK_THEMES, saved.notebookTheme, parchment ? 'renaissance' : defaults.notebookTheme),
   };
 }
 

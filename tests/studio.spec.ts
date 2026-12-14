@@ -6,38 +6,116 @@ const saved = (page: Page) => expect(page.getByText('Saved on this device', { ex
 const title = (page: Page) => page.getByRole('textbox', { name: 'Note title' });
 const editor = (page: Page) => page.getByRole('textbox', { name: 'Note text' });
 const stage = (page: Page) => page.getByTestId('notepad-stage');
+const studioToggle = (page: Page) => page.getByRole('button', { name: 'Studio', exact: true });
+const studioDialog = (page: Page) => page.getByRole('dialog', { name: 'Writing Studio' });
 
-test('lets the pen extend above the sheet and fit near a narrow viewport edge', async ({ page }) => {
+/** Opens the Studio popover, on the given tab, and returns it. */
+async function openStudio(page: Page, tab?: 'Theme' | 'Pen' | 'Ink & Paper' | 'Hand') {
+  const studio = studioDialog(page);
+  if (!(await studio.isVisible())) await studioToggle(page).click();
+  await expect(studio).toBeVisible();
+  if (tab) await studio.getByRole('tab', { name: tab, exact: true }).click();
+  return studio;
+}
+
+/** Where the pen is actually painted on the page, and where its nib touches the paper. */
+const paintedPen = (page: Page) => page.locator('[data-pen-art]').evaluate((canvas: HTMLCanvasElement) => {
+  const { width, height } = canvas;
+  const pixels = canvas.getContext('2d')!.getImageData(0, 0, width, height).data;
+  let [left, top, right, bottom] = [width, height, -1, -1];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (pixels[(y * width + x) * 4 + 3] < 48) continue;
+      left = Math.min(left, x); right = Math.max(right, x);
+      top = Math.min(top, y); bottom = Math.max(bottom, y);
+    }
+  }
+  const box = canvas.getBoundingClientRect();
+  const scale = box.width / width;
+  // The nib is drawn 80px into the 480px canvas.
+  const nib = { x: box.x + box.width / 6, y: box.y + box.height / 6 };
+  if (right < 0) return { painted: false, left: 0, top: 0, right: 0, bottom: 0, nib };
+  return {
+    painted: true, nib,
+    left: box.x + left * scale, top: box.y + top * scale,
+    right: box.x + (right + 1) * scale, bottom: box.y + (bottom + 1) * scale,
+  };
+});
+
+test('holds the pen at a writing angle and keeps it on screen near a narrow viewport edge', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
-  const art = page.locator('[data-pen-art]');
   await editor(page).fill('Ink');
   await expect(stage(page)).toHaveAttribute('data-rendered-count', '3');
+  await expect.poll(async () => (await paintedPen(page)).painted).toBe(true);
   const sheet = await stage(page).boundingBox();
-  const pen = await art.boundingBox();
-  assert.ok(sheet && pen);
-  expect(pen.y).toBeLessThan(sheet.y);
+  const pen = await paintedPen(page);
+  assert.ok(sheet);
+  // The nib rests on the line just written; the barrel leans back toward the writer's hand.
+  expect(pen.nib.x).toBeGreaterThan(sheet.x);
+  expect(pen.nib.x).toBeLessThan(sheet.x + sheet.width / 2);
+  expect(pen.nib.y).toBeGreaterThan(sheet.y);
+  expect(pen.left).toBeGreaterThan(pen.nib.x - 12);
+  expect(pen.top).toBeGreaterThan(pen.nib.y - 12);
+  expect(pen.right - pen.nib.x).toBeGreaterThan(110);
+  expect(pen.bottom - pen.nib.y).toBeGreaterThan(90);
+  // Seen in perspective, the far end of the barrel is drawn wider than the nib end.
+  expect(Math.hypot(pen.right - pen.nib.x, pen.bottom - pen.nib.y)).toBeLessThan(300);
+  // The pen is not clipped by the sheet, so it can reach past the paper's edge.
   await expect(stage(page).locator('[data-pen-art]')).toHaveCount(0);
 
   await page.setViewportSize({ width: 390, height: 780 });
   await editor(page).fill('MMMMMMMMMMMM');
   await expect(stage(page)).toHaveAttribute('data-rendered-count', '12');
-  const compactPen = await art.boundingBox();
-  assert.ok(compactPen);
-  expect(compactPen.x).toBeGreaterThan(240);
-  expect(compactPen.x + compactPen.width).toBeLessThanOrEqual(390);
+  await expect.poll(async () => (await paintedPen(page)).nib.x).toBeGreaterThan(240);
+  await expect.poll(async () => (await paintedPen(page)).right).toBeLessThanOrEqual(390);
+  const compactPen = await paintedPen(page);
+  expect(compactPen.painted).toBe(true);
+  expect(compactPen.left).toBeGreaterThanOrEqual(0);
+  expect(compactPen.bottom).toBeGreaterThan(compactPen.nib.y + 60);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
   await page.setViewportSize({ width: 520, height: 780 });
   await editor(page).fill('MMMMMMMMMMMMMMMMM');
   await expect(stage(page)).toHaveAttribute('data-rendered-count', '17');
-  await expect.poll(async () => (await art.boundingBox())?.x ?? 0).toBeGreaterThan(390);
-  const wideMobilePen = await art.boundingBox();
+  await expect.poll(async () => (await paintedPen(page)).nib.x).toBeGreaterThan(390);
+  await expect.poll(async () => (await paintedPen(page)).right).toBeLessThanOrEqual(520);
+  const wideMobilePen = await paintedPen(page);
   const topbar = await page.locator('.scripta-topbar').boundingBox();
-  assert.ok(wideMobilePen && topbar);
-  expect(wideMobilePen.y).toBeGreaterThanOrEqual(topbar.y + topbar.height);
-  expect(wideMobilePen.x + wideMobilePen.width).toBeLessThanOrEqual(520);
+  assert.ok(topbar);
+  expect(wideMobilePen.top).toBeGreaterThanOrEqual(topbar.y + topbar.height);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(520);
+});
+
+test('draws every pen in the Studio and on the paper', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await editor(page).fill('Ink');
+  const studio = await openStudio(page, 'Pen');
+  const pens = studio.getByRole('radiogroup', { name: 'Pen instrument' }).getByRole('radio');
+  await expect(pens).toHaveCount(8);
+  const seen = new Set<string>();
+  for (let index = 0; index < 8; index++) {
+    await pens.nth(index).click();
+    await expect(pens.nth(index)).toHaveAttribute('aria-checked', 'true');
+    const model = await stage(page).getAttribute('data-pen-model');
+    assert.ok(model);
+    seen.add(model);
+    await expect.poll(async () => {
+      const pen = await paintedPen(page);
+      return pen.painted && pen.right - pen.nib.x > 90 && pen.bottom - pen.nib.y > 70;
+    }).toBe(true);
+    // Each card shows a still of its own pen.
+    const thumbnail = await pens.nth(index).locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
+      const pixels = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+      let painted = 0;
+      for (let i = 3; i < pixels.length; i += 4) if (pixels[i] > 48) painted++;
+      return painted / (canvas.width * canvas.height);
+    });
+    expect(thumbnail).toBeGreaterThan(0.04);
+  }
+  expect([...seen].sort()).toEqual(['architect', 'brass', 'fountain', 'glass', 'gothic', 'meister', 'quill', 'retro']);
 });
 
 test('types and edits on the sheet in Paper view', async ({ page }) => {
@@ -63,39 +141,149 @@ test('types and edits on the sheet in Paper view', async ({ page }) => {
   await expect(editor(page)).toHaveValue('New Ink');
 });
 
-test('keeps the paper centered when the desktop Studio is toggled', async ({ page }) => {
+test('opens the Studio as a popover under its button without moving the paper', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   const paper = await stage(page).boundingBox();
   assert.ok(paper);
   expect(paper.x + paper.width / 2).toBeCloseTo(720, 0);
-  const studio = page.getByRole('complementary', { name: 'Pen and writing settings' });
+  const toggle = studioToggle(page);
+  const studio = studioDialog(page);
+  await expect(studio).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+  await toggle.click();
+  await expect(studio).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(studio).toHaveCSS('opacity', '1');
+  const [button, panel] = [await toggle.boundingBox(), await studio.boundingBox()];
+  assert.ok(button && panel);
+  expect(panel.y).toBeGreaterThanOrEqual(button.y + button.height);
+  expect(panel.x).toBeGreaterThan(paper.x + paper.width / 2);
+  expect(panel.x + panel.width).toBeLessThanOrEqual(1440);
+  expect(panel.y + panel.height).toBeLessThanOrEqual(900);
+  await expect(studio.getByRole('radiogroup', { name: 'Notebook theme' }).getByRole('radio')).toHaveCount(8);
+
+  // Arrow keys move between the sections.
+  await studio.getByRole('tab', { name: 'Theme', exact: true }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(studio.getByRole('tab', { name: 'Pen', exact: true })).toBeFocused();
+  await expect(studio.getByRole('radiogroup', { name: 'Pen instrument' })).toBeVisible();
+  await studio.getByRole('radio', { name: /Murano Spiral/ }).click();
+  await expect(stage(page)).toHaveAttribute('data-pen-model', 'glass');
+  await studio.getByRole('tab', { name: 'Ink & Paper', exact: true }).click();
   await expect(studio.getByRole('radiogroup', { name: 'Ink color' })).toBeVisible();
   await expect(studio.getByRole('group', { name: 'Paper stock' })).toBeVisible();
   await expect(studio.getByRole('button', { name: 'Pen sound' })).toBeVisible();
-  await page.getByRole('button', { name: 'Studio', exact: true }).click();
-  await expect(studio).toBeHidden();
-  expect(await stage(page).boundingBox()).toEqual(paper);
-  await page.getByRole('button', { name: 'Studio', exact: true }).click();
+  await studio.getByRole('tab', { name: 'Hand', exact: true }).click();
+  await expect(studio.getByRole('radiogroup', { name: 'Handwriting font' })).toBeVisible();
+  await expect(studio.getByRole('radiogroup', { name: 'Writing style' })).toBeVisible();
+  await expect(studio.getByRole('group', { name: 'Pen nib weight' })).toBeVisible();
+  // Choosing things leaves the Studio open and the paper where it was.
   await expect(studio).toBeVisible();
+  expect(await stage(page).boundingBox()).toEqual(paper);
+
+  await page.keyboard.press('Escape');
+  await expect(studio).toBeHidden();
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+  // A click anywhere else puts it away, and so does its own close button.
+  await toggle.click();
+  await expect(studio).toBeVisible();
+  await page.mouse.click(paper.x + 60, paper.y + 300);
+  await expect(studio).toBeHidden();
+  await toggle.click();
+  await studio.getByRole('button', { name: 'Close Studio' }).click();
+  await expect(studio).toBeHidden();
   expect(await stage(page).boundingBox()).toEqual(paper);
 });
 
-test('opens the Studio as a sidebar drawer on compact screens', async ({ page }) => {
+test('opens the Studio as a bottom sheet on compact screens', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 780 });
   await page.goto('/');
   const paper = await stage(page).boundingBox();
-  const studioToggle = page.getByRole('button', { name: 'Studio', exact: true });
-  const studio = page.getByRole('dialog', { name: 'Writing Studio drawer' });
-  await studioToggle.click();
-  await expect(studio.getByRole('button', { name: 'Parchment', exact: true })).toBeVisible();
+  const studio = await openStudio(page);
+  await expect(studio).toHaveCSS('opacity', '1');
+  const panel = await studio.boundingBox();
+  assert.ok(panel);
+  expect(panel.x).toBeGreaterThanOrEqual(0);
+  expect(panel.x + panel.width).toBeLessThanOrEqual(390);
+  expect(panel.width).toBeGreaterThan(350);
+  expect(panel.y + panel.height).toBeGreaterThan(760);
+  expect(panel.y + panel.height).toBeLessThanOrEqual(780);
+  // The top of the sheet stays visible above it.
+  expect(panel.y).toBeGreaterThan(780 * 0.36);
+  await studio.getByRole('radio', { name: /^Gothic/ }).click();
+  await expect(stage(page)).toHaveAttribute('data-notebook-theme', 'gothic');
+  await studio.getByRole('tab', { name: 'Ink & Paper', exact: true }).click();
+  await studio.getByRole('button', { name: 'Grid', exact: true }).click();
+  await expect(stage(page)).toHaveAttribute('data-paper-style', 'grid');
   expect(await stage(page).boundingBox()).toEqual(paper);
-  await studio.getByRole('button', { name: 'Parchment', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(studio).toBeHidden();
-  await expect(studioToggle).toBeFocused();
-  await expect(stage(page)).toHaveAttribute('data-paper-style', 'parchment');
-  expect(await stage(page).boundingBox()).toEqual(paper);
+  await expect(studioToggle(page)).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test('dresses the sheet, the desk and the export in the chosen notebook theme', async ({ page }) => {
+  await page.goto('/');
+  await title(page).fill('Themes');
+  await editor(page).fill('One line of ink.');
+  const desk = () => page.locator('.desk-surface').evaluate((element) => getComputedStyle(element).backgroundColor);
+  const sheet = () => stage(page).evaluate((element) => getComputedStyle(element).backgroundColor);
+  async function exportPng() {
+    if (!(await page.getByRole('button', { name: 'Download PNG', exact: true }).isVisible())) await page.locator('summary').click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), page.getByRole('button', { name: 'Download PNG', exact: true }).click(),
+    ]);
+    return readFile(await download.path());
+  }
+  await expect(stage(page)).toHaveAttribute('data-notebook-theme', 'modern');
+  const [modernDesk, modernSheet, modernPng] = [await desk(), await sheet(), await exportPng()];
+
+  const studio = await openStudio(page, 'Theme');
+  const themes = studio.getByRole('radiogroup', { name: 'Notebook theme' });
+  const looks = new Set([`${modernDesk}|${modernSheet}`]);
+  for (const [name, id] of [['Renaissance', 'renaissance'], ['Bohemian', 'bohemian'], ['Bauhaus', 'bauhaus'],
+    ['Retro', 'retro'], ['Art Deco', 'deco'], ['Zen', 'zen'], ['Gothic', 'gothic']]) {
+    await themes.getByRole('radio', { name: new RegExp(`^${name}`) }).click();
+    await expect(stage(page)).toHaveAttribute('data-notebook-theme', id);
+    await expect.poll(sheet).not.toBe(modernSheet);
+    looks.add(`${await desk()}|${await sheet()}`);
+  }
+  expect(looks.size).toBe(8);
+
+  // A theme changes the look only; its matching pen, ink and script are one click away.
+  await expect(stage(page)).toHaveAttribute('data-pen-model', 'meister');
+  await studio.getByRole('button', { name: 'Match pen & ink' }).click();
+  await expect(stage(page)).toHaveAttribute('data-pen-model', 'gothic');
+  await expect(studio.getByRole('button', { name: 'Matched' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  const gothicPng = await exportPng();
+  expect(gothicPng.subarray(1, 4).toString()).toBe('PNG');
+  expect(gothicPng.equals(modernPng)).toBe(false);
+  await saved(page);
+  await page.reload();
+  await expect(stage(page)).toHaveAttribute('data-notebook-theme', 'gothic');
+  await expect(stage(page)).toHaveAttribute('data-pen-model', 'gothic');
+  await expect(editor(page)).toHaveValue('One line of ink.');
+});
+
+test('turns a sheet saved as parchment into the Renaissance theme', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('scripta:note:v1')) {
+      localStorage.setItem('scripta:note:v1', 'An older note.');
+      localStorage.setItem('scripta:prefs:v3', JSON.stringify({ inkId: 'walnut', paperStyle: 'parchment', penModel: 'quill' }));
+    }
+  });
+  await page.goto('/');
+  await saved(page);
+  await expect(editor(page)).toHaveValue('An older note.');
+  await expect(stage(page)).toHaveAttribute('data-notebook-theme', 'renaissance');
+  await expect(stage(page)).toHaveAttribute('data-paper-style', 'blank');
+  await expect(stage(page)).toHaveAttribute('data-pen-model', 'quill');
 });
 
 test('migrates the original note and keeps each note and its settings after reload', async ({ page }) => {
@@ -115,18 +303,25 @@ test('migrates the original note and keeps each note and its settings after relo
   await expect(title(page)).toBeFocused();
   await expect(editor(page)).toHaveValue('');
   await title(page).fill('Second');
-  await page.getByRole('button', { name: 'Parchment', exact: true }).click();
+  const studio = await openStudio(page, 'Theme');
+  await studio.getByRole('radio', { name: /^Retro/ }).click();
+  await studio.getByRole('tab', { name: 'Ink & Paper', exact: true }).click();
+  await studio.getByRole('button', { name: 'Dot', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(studio).toBeHidden();
   await editor(page).fill('A different line.');
 
   await page.getByRole('button', { name: /^Original/ }).click();
   await expect(editor(page)).toHaveValue('A saved line.');
   await expect(stage(page)).toHaveAttribute('data-paper-style', 'grid');
+  await expect(stage(page)).toHaveAttribute('data-notebook-theme', 'modern');
   await page.getByRole('button', { name: /^Second/ }).click();
   await saved(page);
   await page.reload();
   await expect(title(page)).toHaveValue('Second');
   await expect(editor(page)).toHaveValue('A different line.');
-  await expect(stage(page)).toHaveAttribute('data-paper-style', 'parchment');
+  await expect(stage(page)).toHaveAttribute('data-paper-style', 'dot');
+  await expect(stage(page)).toHaveAttribute('data-notebook-theme', 'retro');
   await expect(page.getByRole('list', { name: 'Saved notes' }).getByRole('listitem')).toHaveCount(2);
 });
 
@@ -161,7 +356,10 @@ test('interrupts replay and demo without dropping text, and restores a cleared n
 test('preserves ink through native editing and undo, and allows keyboard focus to leave the editor', async ({ page }) => {
   await page.goto('/');
   await editor(page).fill('black');
-  await page.getByRole('radio', { name: /cobalt/i }).click();
+  const studio = await openStudio(page, 'Ink & Paper');
+  await studio.getByRole('radio', { name: /cobalt/i }).click();
+  await page.keyboard.press('Escape');
+  await expect(studio).toBeHidden();
   await editor(page).press('End');
   await editor(page).pressSequentially(' blue');
   await page.getByRole('button', { name: 'Text', exact: true }).click();

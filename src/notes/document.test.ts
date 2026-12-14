@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createNote, legacyNote, noteText, replaceInkRuns, textReplacement, type InkRun } from './document';
+import { createNote, legacyNote, normalizeStationery, noteText, replaceInkRuns, textReplacement, type InkRun } from './document';
 import { nextSavedNote } from './library';
 
 test('legacy note retains its text and validates migrated stationery', () => {
@@ -14,6 +14,16 @@ test('legacy note retains its text and validates migrated stationery', () => {
   assert.equal(note.stationery.nibWeight, 'medium');
   assert.equal(note.stationery.motionSpeed, 1);
   assert.equal(note.stationery.paperStyle, 'grid');
+  assert.equal(note.stationery.notebookTheme, 'modern');
+});
+
+test('notebook themes are validated and the old parchment stock becomes the Renaissance theme', () => {
+  assert.equal(normalizeStationery({ notebookTheme: 'deco' }).notebookTheme, 'deco');
+  assert.equal(normalizeStationery({ notebookTheme: 'vaporwave' }).notebookTheme, 'modern');
+  const parchment = normalizeStationery({ paperStyle: 'parchment', inkId: 'walnut' });
+  assert.deepEqual([parchment.notebookTheme, parchment.paperStyle, parchment.inkId], ['renaissance', 'blank', 'walnut']);
+  assert.equal(normalizeStationery({ paperStyle: 'parchment', notebookTheme: 'zen' }).notebookTheme, 'zen');
+  assert.equal(normalizeStationery({ penModel: 'glass' }).penModel, 'glass');
 });
 
 test('replacement across ink runs keeps the style of unaffected text', () => {

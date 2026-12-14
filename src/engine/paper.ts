@@ -1,6 +1,8 @@
 import { buildRenderedStrokes, GLYPH_BASELINE, hasStrokeGlyph, measureGlyphAdvance } from './glyphs';
 import { drawInkStroke, getInkOption } from './inkRenderer';
 import { noteText, type InkRun, type Stationery } from '../notes/document';
+import { drawPaperGround, drawThemeOrnaments } from './themeArt';
+import { getNotebookTheme, titleFont } from './themes';
 import type { WrittenCharacter } from './types';
 
 interface PaperGlyph extends WrittenCharacter { offset: number }
@@ -164,10 +166,10 @@ export function drawPaper(ctx: CanvasRenderingContext2D, layout: PaperLayout, st
   title: string, date: string, top = 0, bottom = layout.height) {
   const { width, height, header, lineCount, lineHeight, margin, size } = layout;
   const { paperStyle } = stationery;
-  const parchment = paperStyle === 'parchment';
+  const theme = getNotebookTheme(stationery.notebookTheme);
   ctx.save();
-  ctx.fillStyle = parchment ? '#F7F1E3' : '#FDFDFE';
-  ctx.fillRect(0, top, width, bottom - top);
+  ctx.beginPath(); ctx.rect(0, top, width, bottom - top); ctx.clip();
+  drawPaperGround(ctx, layout, theme, top, bottom);
   const line = (x: number, y: number, x2: number, y2: number) => {
     ctx.moveTo(x, y); ctx.lineTo(x2, y2);
   };
@@ -180,7 +182,7 @@ export function drawPaper(ctx: CanvasRenderingContext2D, layout: PaperLayout, st
     const guides = paperStyle === 'calligraphy';
     const firstLine = Math.max(0, Math.floor((top - header) / lineHeight) - 1);
     const lastLine = Math.min(lineCount, Math.ceil((bottom - header) / lineHeight) + 1);
-    ctx.strokeStyle = '#E3E8F0';
+    ctx.strokeStyle = theme.rule;
     ctx.beginPath();
     for (let i = firstLine; i < lastLine; i++) {
       const y = lineBaseline(layout, i) + 1;
@@ -191,7 +193,7 @@ export function drawPaper(ctx: CanvasRenderingContext2D, layout: PaperLayout, st
     if (guides) {
       ctx.save();
       ctx.beginPath(); ctx.rect(left, firstY, right - left, Math.max(0, lastY - firstY)); ctx.clip();
-      ctx.strokeStyle = '#EEF1F6';
+      ctx.strokeStyle = theme.guide;
       ctx.beginPath();
       const drift = (lastY - firstY) * 0.4;
       for (let x = left - (firstY - header) * 0.4 % 36; x <= right + drift; x += 36) {
@@ -199,7 +201,7 @@ export function drawPaper(ctx: CanvasRenderingContext2D, layout: PaperLayout, st
       }
       ctx.stroke();
       ctx.restore();
-      ctx.strokeStyle = '#E1E6EF';
+      ctx.strokeStyle = theme.rule;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
       for (let i = firstLine; i < lastLine; i++) {
@@ -210,17 +212,19 @@ export function drawPaper(ctx: CanvasRenderingContext2D, layout: PaperLayout, st
       ctx.stroke();
       ctx.setLineDash([]);
     } else {
-      ctx.strokeStyle = '#E8DFE4';
+      ctx.strokeStyle = theme.marginRule;
+      ctx.globalAlpha = theme.id === 'modern' ? 1 : 0.55;
       line(margin - 16, firstY, margin - 16, lastY);
       ctx.stroke();
+      ctx.globalAlpha = 1;
     }
   } else if (paperStyle === 'grid' || paperStyle === 'dot') {
     const dots = paperStyle === 'dot';
     const step = dots ? 24 : 16;
     const y0 = header + 8;
     const index = Math.max(0, Math.ceil((firstY - y0) / step));
-    ctx.strokeStyle = '#E9EDF4';
-    ctx.fillStyle = '#CBD3DF';
+    ctx.strokeStyle = theme.grid;
+    ctx.fillStyle = theme.dot;
     ctx.beginPath();
     for (let y = y0 + step * index; y < lastY; y += step) {
       if (dots) {
@@ -231,17 +235,26 @@ export function drawPaper(ctx: CanvasRenderingContext2D, layout: PaperLayout, st
       for (let x = left; x <= right; x += step) line(x, Math.max(firstY, y0), x, lastY);
       ctx.stroke();
     }
-  } else if (parchment) {
-    ctx.strokeStyle = '#E2D8C3';
-    ctx.strokeRect(13, 13, width - 26, height - 26);
-    ctx.strokeRect(18, 18, width - 36, height - 36);
   }
+  drawThemeOrnaments(ctx, layout, theme);
   if (top <= header) {
-    ctx.strokeStyle = parchment ? '#E3D9C4' : '#EBEEF4';
-    ctx.beginPath(); line(0, header, width, header); ctx.stroke();
-    ctx.fillStyle = parchment ? '#5A4B38' : '#475569';
-    ctx.font = '500 15px Georgia, serif';
-    ctx.fillText(title, margin, header * 0.55, Math.max(64, width - margin * 2 - 114));
+    const compact = width < 580;
+    if (theme.id === 'modern') {
+      ctx.strokeStyle = theme.headerRule;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); line(0, header, width, header); ctx.stroke();
+    } else if (theme.id !== 'bauhaus') {
+      ctx.fillStyle = theme.headerRule;
+      ctx.fillRect(left, header - 0.5, right - left, theme.id === 'gothic' ? 1.5 : 1);
+    }
+    const spaced = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
+    ctx.fillStyle = theme.title.color;
+    ctx.font = titleFont(theme, compact ? 0.9 : 1);
+    if ('letterSpacing' in spaced) spaced.letterSpacing = `${theme.title.tracking ?? 0}px`;
+    ctx.fillText(theme.title.upper ? title.toUpperCase() : title, margin,
+      header * 0.55 + (theme.title.size - 15) * 0.28, Math.max(64, width - margin * 2 - 114));
+    if ('letterSpacing' in spaced) spaced.letterSpacing = '0px';
+    ctx.fillStyle = theme.dateColor;
     ctx.textAlign = 'right';
     ctx.font = '12px system-ui, sans-serif';
     ctx.fillText(date, width - margin, header * 0.55);

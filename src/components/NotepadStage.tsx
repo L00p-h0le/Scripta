@@ -1,25 +1,26 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react';
 import { noteText, noteTitle, type Note, type Selection, type Stationery } from '../notes/document';
 import { noteDate } from '../engine/downloads';
 import { getPenModel } from '../engine/inkRenderer';
 import { createPaperLayout, drawPaper, drawWrittenRange, graphemeCount, paperCaret, paperOffsetAt, paperSelection, type PaperLayout } from '../engine/paper';
+import { fitPenPose } from '../engine/pen3d';
+import { pen3d } from '../engine/penModels3d';
 import { penPose, WritingPlayback } from '../engine/playback';
 import { PenSoundEngine } from '../engine/soundEngine';
-import { SleekPen } from './SleekPen';
+import { getNotebookTheme, titleFont } from '../engine/themes';
+import { PenLayer, type PenLayerHandle } from './PenLayer';
 import { NoteEditor, type NoteEditorHandle } from './NoteEditor';
 
 export interface NotepadStageHandle {
   playDemo: () => void;
   replay: () => void;
   paperWidth: () => number;
-  penArtwork: () => SVGSVGElement | null;
 }
 
 interface Props {
   note: Note;
   visible: boolean;
   soundEnabled: boolean;
-  topbarRef: RefObject<HTMLElement | null>;
   editorRef: Ref<NoteEditorHandle>;
   onEdit: (value: string, selection: Selection, previous?: Selection) => void;
   onHistory: (direction: 'undo' | 'redo') => void;
@@ -27,8 +28,6 @@ interface Props {
 type Mode = 'note' | 'replay' | 'demo';
 type PlaybackStatus = 'idle' | 'writing' | 'paused';
 interface Slice { top: number; height: number; width: number; dpr: number }
-const PEN_LENGTH = 296;
-const PEN_HALF_HEIGHT = 30;
 
 function sameGeometry(left: Stationery, right: Stationery) {
   return left.fontId === right.fontId && left.writingStyle === right.writingStyle &&
@@ -36,14 +35,12 @@ function sameGeometry(left: Stationery, right: Stationery) {
 }
 
 export const NotepadStage = forwardRef<NotepadStageHandle, Props>(function NotepadStage(
-  { note, visible, soundEnabled, topbarRef, editorRef, onEdit, onHistory }, ref,
+  { note, visible, soundEnabled, editorRef, onEdit, onHistory }, ref,
 ) {
   const paper = useRef<HTMLDivElement>(null);
   const base = useRef<HTMLCanvasElement>(null);
   const active = useRef<HTMLCanvasElement>(null);
-  const pen = useRef<HTMLDivElement>(null);
-  const shadow = useRef<HTMLDivElement>(null);
-  const contact = useRef<HTMLDivElement>(null);
+  const pen = useRef<PenLayerHandle>(null);
   const selectionLayer = useRef<HTMLDivElement>(null);
   const selection = useRef<Selection | null>(null);
   const paintedSelection = useRef<{ layout: PaperLayout; selection: Selection | null; top: number; bottom: number }>(null);
@@ -112,9 +109,7 @@ export const NotepadStage = forwardRef<NotepadStageHandle, Props>(function Notep
     const { layout, index } = recording;
     const rect = element.getBoundingClientRect();
     const contentLeft = rect.left + element.clientLeft;
-    const contentTop = rect.top + element.clientTop;
     const viewportWidth = document.documentElement.clientWidth;
-    const topbarBottom = Math.max(0, topbarRef.current?.getBoundingClientRect().bottom ?? 0);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const top = Math.min(Math.max(0, layout.height - 1), Math.max(0, Math.floor(-rect.top / 384) * 384 - 384));
     const height = Math.min(layout.height - top, window.innerHeight + 1152);
@@ -158,27 +153,11 @@ export const NotepadStage = forwardRef<NotepadStageHandle, Props>(function Notep
     element.dataset.renderedCount = String(index);
     paintSelection(recording, top, bottom);
 
-    const pose = penPose(recording, settings);
-    const { x, y } = recording.point;
-    const spaceToRight = Math.max(1, viewportWidth - contentLeft - pose.x - 4);
-    const spaceAbove = Math.max(1, contentTop + pose.y - topbarBottom - 4);
-    const baseScale = Math.min(1, viewportWidth / 520, spaceToRight / PEN_HALF_HEIGHT);
-    const barrelReach = Math.min(1, Math.max(0, (spaceToRight / baseScale - PEN_HALF_HEIGHT) / PEN_LENGTH));
-    // Tilt and scale around the nib so the barrel can clear the viewport edge and toolbar.
-    const angle = Math.min(pose.angle, -Math.acos(barrelReach) * 180 / Math.PI);
-    const barrelRise = PEN_LENGTH * Math.sin(-angle * Math.PI / 180) + PEN_HALF_HEIGHT;
-    const scale = Math.min(baseScale, spaceAbove / barrelRise);
-    if (pen.current) {
-      pen.current.style.transform = `translate3d(${pose.x}px, ${pose.y}px, 0) rotate(${angle}deg) scale(${scale})`;
-    }
-    if (shadow.current) {
-      shadow.current.style.transform = `translate3d(${x + recording.lift * 6.2}px, ${y + recording.lift * 4.4}px, 0) rotate(${pose.restAngle * 0.48}deg) scale(${scale})`;
-      shadow.current.style.opacity = String(Math.max(0.08, 0.24 - recording.lift * 0.1));
-    }
-    if (contact.current) {
-      contact.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-      contact.current.style.opacity = String(Math.max(0, 0.42 * (1 - recording.lift * 2.6)));
-    }
+    const view = penPose(recording, settings);
+    const spaceToRight = Math.max(1, viewportWidth - contentLeft - view.x - 4);
+    // Near the right edge the barrel swings round toward the writer so the pen stays in view.
+    const pose = fitPenPose(pen3d(settings.penModel), { ...view.pose, scale: Math.min(1, viewportWidth / 520) }, spaceToRight);
+    pen.current?.render({ penModel: settings.penModel, inkId: settings.inkId, x: view.x, y: view.y, pose });
   }
 
   function tick(now: number) {
@@ -220,7 +199,6 @@ export const NotepadStage = forwardRef<NotepadStageHandle, Props>(function Notep
 
   useImperativeHandle(ref, () => ({
     paperWidth: () => width,
-    penArtwork: () => pen.current?.querySelector<SVGSVGElement>('svg[data-pen-art]') ?? null,
     playDemo() {
       const { stationery } = props.current.note;
       const text = getPenModel(stationery.penModel).demoPassage;
@@ -265,7 +243,8 @@ export const NotepadStage = forwardRef<NotepadStageHandle, Props>(function Notep
         present(layout, Math.max(old.layout.glyphs.length, layout.glyphs.length - 160), 'note');
       } else present(layout, layout.glyphs.length, 'note');
     }
-    if (old?.note.title !== note.title || old?.note.stationery.paperStyle !== note.stationery.paperStyle) paperDirty.current = true;
+    if (old?.note.title !== note.title || old?.note.stationery.paperStyle !== note.stationery.paperStyle ||
+      old?.note.stationery.notebookTheme !== note.stationery.notebookTheme) paperDirty.current = true;
     if (!visible && currentMode.current === 'note' && playback.current?.isWriting) returnToNote();
     if (visible) wake();
   }, [note, width, visible]);
@@ -303,6 +282,18 @@ export const NotepadStage = forwardRef<NotepadStageHandle, Props>(function Notep
 
   useEffect(() => { sound.current?.setEnabled(soundEnabled); }, [soundEnabled]);
 
+  const theme = getNotebookTheme(note.stationery.notebookTheme);
+  useEffect(() => {
+    // The header is drawn on a canvas, so it has to be repainted once the theme's title face arrives.
+    let current = true;
+    document.fonts?.load(titleFont(theme)).then(() => {
+      if (!current) return;
+      paperDirty.current = true;
+      wake();
+    }, () => {});
+    return () => { current = false; };
+  }, [theme]);
+
   const { text, words, chars } = useMemo(() => {
     const text = noteText(note.runs);
     const trimmed = text.trim();
@@ -324,17 +315,20 @@ export const NotepadStage = forwardRef<NotepadStageHandle, Props>(function Notep
       </div>}
       <div className="paper-surface relative">
         <div ref={paper} data-testid="notepad-stage" data-writing-state={status} data-playback-mode={mode}
-          data-pen-model={note.stationery.penModel} data-paper-style={note.stationery.paperStyle} hidden={!visible}
-          style={{ height }} className="notepad-sheet relative overflow-hidden rounded-[10px] border border-[#E1E5ED]">
+          data-pen-model={note.stationery.penModel} data-paper-style={note.stationery.paperStyle}
+          data-notebook-theme={theme.id} hidden={!visible}
+          style={{ height, '--sheet-paper': theme.paper, '--sheet-border': theme.sheet.border,
+            '--sheet-radius': `${theme.sheet.radius}px`, '--sheet-caret': theme.caret } as CSSProperties}
+          className="notepad-sheet relative overflow-hidden">
           <canvas ref={base} className="pointer-events-none absolute left-0 top-0" aria-hidden="true" />
           <canvas ref={active} className="pointer-events-none absolute left-0 top-0" aria-hidden="true" />
           <div ref={selectionLayer} className="pointer-events-none absolute inset-0" aria-hidden="true" />
           {!text && mode !== 'demo' && <span className="paper-empty-hint" aria-hidden="true"
             style={width < 580 ? { left: 25, top: 78 } : { left: 56, top: 92 }}>Type here to begin</span>}
         </div>
-        <div hidden={!visible} className="pointer-events-none absolute inset-px z-10">
-          <SleekPen penModel={note.stationery.penModel} inkId={note.stationery.inkId} isIdle={status === 'idle'}
-            penRef={pen} shadowRef={shadow} contactShadowRef={contact} />
+        <div hidden={!visible} className="pointer-events-none absolute inset-px z-10"
+          style={{ borderRadius: theme.sheet.radius }}>
+          <PenLayer ref={pen} isIdle={status === 'idle'} />
         </div>
         <NoteEditor ref={editorRef} value={text} onPaper={visible} onEdit={onEdit} onHistory={onHistory}
           paperOffset={(x, y) => {

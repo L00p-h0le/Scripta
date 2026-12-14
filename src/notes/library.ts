@@ -1,4 +1,4 @@
-import { createNote, noteTitle, type Note } from './document';
+import { createNote, normalizeStationery, noteTitle, type Note } from './document';
 
 const NOTES = 'notes';
 const META = 'library';
@@ -52,7 +52,9 @@ export async function loadLibrary(db: IDBDatabase, seed: Note) {
     notes.push(first);
   }
   await done;
-  return { notes, activeId: notes.find((note) => note.id === savedId)?.id ?? notes[0].id };
+  // Notes saved by an earlier version may hold settings that have since been renamed or retired.
+  const current = notes.map((note) => ({ ...note, stationery: normalizeStationery(note.stationery) }));
+  return { notes: current, activeId: current.find((note) => note.id === savedId)?.id ?? current[0].id };
 }
 
 export function nextSavedNote(note: Note, current?: Note): Note {

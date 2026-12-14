@@ -1,6 +1,9 @@
 import { noteText, noteTitle, type Note } from '../notes/document';
 import { createPaperLayout, drawPaper, drawWrittenRange } from './paper';
+import { fitPenPose, hoverOffset } from './pen3d';
+import { pen3d, renderPen, renderPenShadow } from './penModels3d';
 import { penPose, WritingPlayback } from './playback';
+import { getNotebookTheme, titleFont } from './themes';
 
 export const noteDate = (note: Note) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(note.createdAt);
 
@@ -16,11 +19,17 @@ function download(blob: Blob, note: Note, extension: string) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
+/** Waits for the theme's title face so an export never falls back to a system font. */
+export async function themeFontReady(note: Note) {
+  try { await document.fonts.load(titleFont(getNotebookTheme(note.stationery.notebookTheme))); } catch { /* Fall back. */ }
+}
+
 export function downloadText(note: Note) {
   download(new Blob([noteText(note.runs)], { type: 'text/plain;charset=utf-8' }), note, 'txt');
 }
 
 export async function downloadPng(note: Note, width: number) {
+  await themeFontReady(note);
   const layout = createPaperLayout(note.runs, note.stationery, width);
   const { height } = layout;
   const scale = Math.min(2, 8192 / Math.max(width, height), Math.sqrt(16_000_000 / (width * height)));
@@ -45,20 +54,13 @@ export function replayFormat() {
   return VIDEO_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
 }
 
-async function loadPenImage(svg: SVGSVGElement) {
-  const markup = new XMLSerializer().serializeToString(svg);
-  const url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }));
-  const image = new Image();
-  image.src = url;
-  try { await image.decode(); return image; } finally { URL.revokeObjectURL(url); }
-}
-
-export async function downloadReplay(note: Note, width: number, svg: SVGSVGElement, signal: AbortSignal,
+export async function downloadReplay(note: Note, width: number, signal: AbortSignal,
   onProgress: (progress: number) => void) {
   const format = replayFormat();
   if (!format) throw new Error('This browser cannot record a replay clip.');
-  const pen = await loadPenImage(svg);
+  await themeFontReady(note);
   signal.throwIfAborted();
+  const { penModel, inkId } = note.stationery;
   const layout = createPaperLayout(note.runs, note.stationery, width);
   const playback = new WritingPlayback(layout);
   const height = Math.min(layout.height, Math.max(320, Math.round(width * 0.8)));
@@ -86,16 +88,18 @@ export async function downloadReplay(note: Note, width: number, svg: SVGSVGEleme
       if (dt < 28) { frame = requestAnimationFrame(draw); return; }
       last = now;
       playback.advance(dt, now, note.stationery, false, false);
-      const pose = penPose(playback, note.stationery);
-      const top = Math.max(0, Math.min(layout.height - height, pose.y - height * 0.68));
+      const view = penPose(playback, note.stationery);
+      const top = Math.max(0, Math.min(layout.height - height, view.y - height * 0.56));
       ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, -top * canvas.height / height);
       drawPaper(ctx, layout, note.stationery, title, date, top, top + height);
       drawWrittenRange(ctx, layout, 0, playback.index, top, top + height);
       playback.paintActive(ctx, now);
+      const pose = fitPenPose(pen3d(penModel), view.pose, width - view.x - 4);
       ctx.save();
-      ctx.translate(pose.x, pose.y);
-      ctx.rotate(pose.angle * Math.PI / 180);
-      ctx.drawImage(pen, -2, -28, 296, 56);
+      ctx.translate(view.x, view.y);
+      renderPenShadow(ctx, penModel, pose, canvas.width / width);
+      ctx.translate(...hoverOffset(pose));
+      renderPen(ctx, penModel, inkId, pose);
       ctx.restore();
 
       const elapsed = now - started;
